@@ -1,46 +1,51 @@
 package prometheus
 
-import (
-	"sync"
-)
+import "sync"
 
-// Registry is a thread-safe registry of collectors.
-type Registry struct {
-	mtx        sync.RWMutex
-	collectors map[uint64]Collector
+type Metric struct {
+	Name  string
+	Value float64
 }
 
-// Gather collects all metrics from the registered collectors.
-func (r *Registry) Gather() ([]MetricFamily, error) {
-	r.mtx.RLock()
-	// Create a snapshot of the collectors to avoid holding the lock during collection.
+type Collector interface {
+	Collect() []Metric
+	Name() string
+}
+
+type Registry struct {
+	mu         sync.RWMutex
+	collectors map[string]Collector
+}
+
+func NewRegistry() *Registry {
+	return &Registry{
+		collectors: make(map[string]Collector),
+	}
+}
+
+func (r *Registry) Register(c Collector) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.collectors[c.Name()] = c
+}
+
+func (r *Registry) Unregister(name string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.collectors, name)
+}
+
+func (r *Registry) Gather() ([]Metric, error) {
+	r.mu.RLock()
 	snapshot := make([]Collector, 0, len(r.collectors))
 	for _, c := range r.collectors {
 		snapshot = append(snapshot, c)
 	}
-	r.mtx.RUnlock()
+	r.mu.RUnlock()
 
-	// Perform collection on the snapshot.
-	// Validation state is local to this function to ensure thread safety.
-	var families []MetricFamily
+	var metrics []Metric
 	for _, c := range snapshot {
-		// Collect logic here...
-		_ = c
+		metrics = append(metrics, c.Collect()...)
 	}
-	return families, nil
-}
-
-// Register registers a new collector.
-func (r *Registry) Register(c Collector) error {
-	r.mtx.Lock()
-	defer r.mtx.Unlock()
-	// Implementation...
-	return nil
-}
-
-// Unregister removes a collector.
-func (r *Registry) Unregister(c Collector) {
-	r.mtx.Lock()
-	defer r.mtx.Unlock()
-	// Implementation...
+	return metrics, nil
 }
